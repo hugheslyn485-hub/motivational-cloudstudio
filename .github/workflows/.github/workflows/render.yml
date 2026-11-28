@@ -1,0 +1,112 @@
+name: Render authentic-speaker motivational montage
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'make_video.py'
+      - 'plan.json'
+      - 'requirements.txt'
+      - 'tests/**'
+      - '.github/workflows/render.yml'
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "Publish the video to a public GitHub Release after technical checks? (Review rights and content first)"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: motivational-render-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  render:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    permissions:
+      contents: write
+    steps:
+      - name: Check out the production project
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install FFmpeg, fonts and transcription fallback
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg libass9 fonts-dejavu-core
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          ffmpeg -hide_banner -version | head -n 1
+          ffmpeg -hide_banner -filters | grep -E ' ass[[:space:]]' || (echo 'ASS subtitle filter missing' && exit 1)
+
+      - name: Reuse downloaded Commons footage where possible
+        uses: actions/cache@v4
+        with:
+          path: |
+            cache/*_media.mkv
+            cache/*.srt
+          key: commons-${{ runner.os }}-${{ hashFiles('plan.json') }}
+
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Download licensed archival footage and render final MP4
+        run: python make_video.py
+
+      - name: Verify export file exists and inspect it
+        run: |
+          test -s output/Motivational_Edit_001.mp4
+          test -s output/EXPORT_REPORT.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          info=json.loads(Path('output/EXPORT_REPORT.json').read_text())
+          assert 60 <= info['duration_seconds'] <= 65, info
+          assert (info['width'],info['height']) == (1080,1920), info
+          assert info['result'] == 'technically_valid_review_required', info
+          print(json.dumps(info, indent=2))
+          PY
+
+      - name: Upload MP4 and source credits
+        uses: actions/upload-artifact@v4
+        with:
+          name: Motivational_Edit_001
+          path: |
+            output/Motivational_Edit_001.mp4
+            output/EXPORT_REPORT.json
+            output/CREDITS_AND_RIGHTS.txt
+            output/CAPTION_METHODS.json
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload diagnostic source records if render failed
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: render-diagnostics
+          path: logs/
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Optional publish of reviewed preview as GitHub release
+        if: ${{ success() && inputs.publish_release }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "auto-${GITHUB_RUN_ID}" \
+            output/Motivational_Edit_001.mp4 \
+            output/EXPORT_REPORT.json \
+            output/CREDITS_AND_RIGHTS.txt \
+            output/CAPTION_METHODS.json \
+            --title "Motivational Edit 001 — automated draft" \
+            --notes "Auto-generated archival speech remix. Speech remains original; captions and framing require human review. Source attribution and limitations in CREDITS_AND_RIGHTS.txt. Not proof of TikTok monetisation eligibility." \
+            --prerelease
