@@ -1,0 +1,21 @@
+{
+  "project": "THE FUTURE BELONGS TO THE BRAVE",
+  "target_format": "vertical 9:16 1080x1920 H264 AAC",
+  "rights_review_note": "Commons describes 4 sources as US public domain; Reagan is CC BY 3.0, with attribution required. Outside-US rights and platform originality rules require separate review.",
+  "sources": {
+    "reagan": {"file": "President Ronald Reagan's Speech on Space Shuttle Challenger, January 28, 1986.webm", "speaker": "RONALD REAGAN", "license": "CC BY 3.0", "credit": "Reagan Library", "resolution": 480, "page": "https://commons.wikimedia.org/wiki/File:President_Ronald_Reagan%27s_Speech_on_Space_Shuttle_Challenger%2C_January_28%2C_1986.webm"},
+    "michelle": {"file": "First Lady Michelle Obama Speaks on The Power of Education.webm", "speaker": "MICHELLE OBAMA", "license": "US public domain", "credit": "The White House", "resolution": 480, "page": "https://commons.wikimedia.org/wiki/File:First_Lady_Michelle_Obama_Speaks_on_The_Power_of_Education.webm"},
+    "barack_students": {"file": "President Obama's Message for America's Students.webm", "speaker": "BARACK OBAMA", "license": "US public domain", "credit": "The White House", "resolution": 480, "page": "https://commons.wikimedia.org/wiki/File:President_Obama%27s_Message_for_America%27s_Students.webm"},
+    "jfk": {"file": "President Kennedy's Speech at Rice University.ogv", "speaker": "JOHN F. KENNEDY", "license": "US public domain", "credit": "NASA", "resolution": 480, "page": "https://commons.wikimedia.org/wiki/File:President_Kennedy%27s_Speech_at_Rice_University.ogv"},
+    "barack_farewell": {"file": "The Final Minutes of President Obama's Farewell Address- Yes, we can..webm", "speaker": "BARACK OBAMA", "license": "US public domain", "credit": "The White House", "resolution": 720, "page": "https://commons.wikimedia.org/wiki/File:The_Final_Minutes_of_President_Obama%27s_Farewell_Address-_Yes%2C_we_can..webm"}
+  },
+  "clips": [
+    {"source": "reagan", "in": 139.0, "out": 143.0, "anchor": "The future doesn't belong to the fainthearted"},
+    {"source": "michelle", "in": 240.934, "out": 251.333, "anchor": "the person with the biggest"},
+    {"source": "barack_students", "in": 1006.166, "out": 1016.833, "anchor": "don't ever give up on yourself"},
+    {"source": "jfk", "in": 558.9, "out": 574.82, "anchor": "not because they are easy"},
+    {"source": "michelle", "in": 530.8, "out": 540.7, "anchor": "kept that college diploma"},
+    {"source": "barack_farewell", "in": 36.453, "out": 44.459, "anchor": "I'm asking you to believe"},
+    {"source": "barack_farewell", "in": 73.257, "out": 78.861, "anchor": "Yes, we can"}
+  ]
+}
