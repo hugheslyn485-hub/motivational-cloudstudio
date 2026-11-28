@@ -21,6 +21,8 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from email.utils import parsedate_to_datetime
+from datetime import datetime, timezone
 from dataclasses import dataclass
 
 ROOT = pathlib.Path(__file__).resolve().parent
@@ -28,7 +30,7 @@ CACHE = ROOT / 'cache'
 OUTPUT = ROOT / 'output'
 LOGS = ROOT / 'logs'
 API = 'https://commons.wikimedia.org/w/api.php'
-USER_AGENT = 'MotivationalCloudStudio/1.1 (Wikimedia archival video remix; contact via repository issues)'
+USER_AGENT = 'MotivationalCloudStudio/1.2 (https://github.com/hugheslyn485-hub/motivational-cloudstudio; archival video editing project)'
 WHITE = '&H00FFFFFF'
 GOLD = '&H005BD5FF'  # ASS uses BGR
 HIGHLIGHT = {'BRAVE','FUTURE','YOU','HARD','BELIEVE','CAN','DON\'T','GIVE','UP','WIN','STRENGTH','COURAGE','GOAL','CHOICE'}
@@ -57,20 +59,72 @@ def get_json(url):
     return json.loads(data.decode('utf-8-sig'))
 
 
+class WikimediaRateLimit(StudioError):
+    """Respect explicit server throttling; do not hammer an alternate file URL."""
+
+
+def retry_after_seconds(headers):
+    """Retry-After can be seconds or a HTTP-date; None means unspecified."""
+    value = headers.get('Retry-After') if headers is not None else None
+    if value is None:
+        return None
+    try:
+        return max(0, int(value.strip()))
+    except (ValueError, AttributeError):
+        pass
+    try:
+        date = parsedate_to_datetime(value)
+        if date.tzinfo is None:
+            date = date.replace(tzinfo=timezone.utc)
+        return max(0, int((date - datetime.now(timezone.utc)).total_seconds()))
+    except (ValueError, TypeError, OverflowError):
+        return None
+
+
+def request(url):
+    return urllib.request.Request(url, headers={
+        'User-Agent': USER_AGENT, 'Accept': '*/*', 'Accept-Encoding': 'identity',
+    })
+
+
+def http_failure(error, attempt, attempts):
+    """Return retry delay or raise a meaningful error if throttling persists."""
+    host = urllib.parse.urlparse(error.url).hostname or 'the source host'
+    if error.code == 429:
+        delay = retry_after_seconds(error.headers)
+        # Repeating immediately on another Commons URL hits the same limit.
+        # Follow moderate waits; a long Retry-After requires a later new run.
+        if delay is None:
+            delay = 60
+        if delay > 120 or attempt + 1 >= attempts:
+            raise WikimediaRateLimit(
+                f'HTTP 429 from {host}; server Retry-After={error.headers.get("Retry-After", "not provided")}. '
+                'The runner is rate limited. Do not retry this job immediately; '
+                'try again later or use a separately licensed, approved source host.'
+            ) from error
+        print(f'  Wikimedia 429: honouring Retry-After; sleeping {delay}s before another attempt.', flush=True)
+        return delay
+    if error.code in (401, 403, 404):
+        raise StudioError(f'Source returned HTTP {error.code} from {host}: {error.reason}') from error
+    if attempt + 1 >= attempts:
+        raise StudioError(f'HTTP {error.code} from {host}: {error.reason}') from error
+    return min(30, 5 * (2 ** attempt))
+
+
 def fetch_bytes(url, max_bytes=15_000_000, attempts=3):
     for attempt in range(attempts):
         try:
-            req = urllib.request.Request(url, headers={'User-Agent': USER_AGENT,
-                       'Accept': '*/*', 'Accept-Encoding': 'identity'})
-            with urllib.request.urlopen(req, timeout=45) as res:
+            with urllib.request.urlopen(request(url), timeout=45) as res:
                 data = res.read(max_bytes + 1)
                 if len(data) > max_bytes:
                     raise StudioError(f'Unexpectedly large response from {url[:90]}')
                 return data
+        except urllib.error.HTTPError as e:
+            time.sleep(http_failure(e, attempt, attempts))
         except (urllib.error.URLError, TimeoutError, OSError) as e:
             if attempt + 1 == attempts:
                 raise StudioError(f'Cannot download from {urllib.parse.urlparse(url).hostname}: {e}') from e
-            time.sleep(1 + attempt * 2)
+            time.sleep(5 * (2 ** attempt))
 
 
 def fetch_file(url, target, expected_bytes=None, attempts=3):
@@ -78,9 +132,7 @@ def fetch_file(url, target, expected_bytes=None, attempts=3):
     temp = target.with_suffix(target.suffix + '.partial')
     for attempt in range(attempts):
         try:
-            req = urllib.request.Request(url, headers={'User-Agent': USER_AGENT,
-                      'Accept': '*/*', 'Accept-Encoding': 'identity'})
-            with urllib.request.urlopen(req, timeout=90) as res, temp.open('wb') as out:
+            with urllib.request.urlopen(request(url), timeout=90) as res, temp.open('wb') as out:
                 if res.headers.get('Content-Type','').startswith('text/html'):
                     raise StudioError('Server returned an HTML page instead of the video file')
                 while True:
@@ -93,13 +145,15 @@ def fetch_file(url, target, expected_bytes=None, attempts=3):
                 raise StudioError(f'Incomplete original file: expected {expected_bytes}, got {temp.stat().st_size}')
             temp.replace(target)
             return
+        except urllib.error.HTTPError as e:
+            temp.unlink(missing_ok=True)
+            time.sleep(http_failure(e, attempt, attempts))
         except (urllib.error.URLError, OSError, TimeoutError, StudioError) as e:
             temp.unlink(missing_ok=True)
             print('  download problem:', str(e)[:180], flush=True)
             if attempt + 1 == attempts:
                 raise StudioError(f'Could not download {target.name} after {attempts} attempts') from e
-            time.sleep(2 + attempt * 3)
-
+            time.sleep(5 * (2 ** attempt))
 
 def commons_info(name):
     query = {'action':'query', 'format':'json', 'formatversion':'2',
@@ -182,6 +236,10 @@ def acquire(source_id, source, original_only=False):
                 raise StudioError(f'Download lacks valid video/audio: {url}')
             incoming.rename(saved)  # ffprobe and ffmpeg detect by content, Matroska extension is just cache marker
             return saved
+        except WikimediaRateLimit:
+            # Both URLs use the same Wikimedia upload host; changing URL does not
+            # reset a rate limit. Preserve the real reason in the Actions log.
+            raise
         except StudioError as e:
             errors.append(str(e)[:220])
     raise StudioError('All authorised download methods failed for '+source_id+': '+'; '.join(errors))
